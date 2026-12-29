@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createLoan, fetchBooks, fetchHealth, fetchLoans, fetchMembers, pickUpLoan } from "./api/loansApi";
+import { createLoan, fetchBooks, fetchHealth, fetchLoanDetail, fetchLoans, fetchMembers, pickUpLoan, renewLoan } from "./api/loansApi";
 
 const INITIAL_FORM = {
   memberId: "1",
@@ -24,6 +24,8 @@ export default function App() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [filters, setFilters] = useState({ status: "", keyword: "", memberId: "" });
   const [banner, setBanner] = useState(null);
+  const [renewDaysByLoan, setRenewDaysByLoan] = useState({});
+  const [selectedHistory, setSelectedHistory] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -70,6 +72,30 @@ export default function App() {
       await pickUpLoan(loanId);
       setBanner({ type: "ok", text: `Đã nhận sách cho phiếu #${loanId}` });
       await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleRenew(loanId) {
+    const extraDays = Number(renewDaysByLoan[loanId] ?? 3);
+    try {
+      const data = await renewLoan(loanId, extraDays);
+      setBanner({
+        type: "ok",
+        text: `Đã gia hạn phiếu #${loanId} đến ${data.loan.dueDate} (phạt ${money(data.fine)})`,
+      });
+      setSelectedHistory({ loanId, history: data.history });
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleViewHistory(loanId) {
+    try {
+      const data = await fetchLoanDetail(loanId);
+      setSelectedHistory({ loanId, history: data.history });
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -146,11 +172,52 @@ export default function App() {
                   {loan.status === "RESERVED" && (
                     <button type="button" onClick={() => handlePickUp(loan.id)}>Nhận sách</button>
                   )}
+                  {loan.status === "BORROWED" && (
+                    <span style={{ display: "inline-flex", gap: "4px", alignItems: "center", marginRight: "4px" }}>
+                      <input
+                        type="number"
+                        min={1}
+                        max={7}
+                        style={{ width: "48px" }}
+                        value={renewDaysByLoan[loan.id] ?? 3}
+                        onChange={(e) => setRenewDaysByLoan({ ...renewDaysByLoan, [loan.id]: e.target.value })}
+                      />
+                      <button type="button" onClick={() => handleRenew(loan.id)}>Gia hạn</button>
+                    </span>
+                  )}
+                  <button type="button" onClick={() => handleViewHistory(loan.id)}>Lịch sử</button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
+        {selectedHistory && (
+          <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid #ddd" }}>
+            <h4>Lịch sử gia hạn phiếu #{selectedHistory.loanId}</h4>
+            {selectedHistory.history.length === 0 ? (
+              <p>Phiếu này chưa có lịch sử gia hạn.</p>
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    <th>Hạn cũ</th><th>Hạn mới</th><th>Số ngày thêm</th><th>Phạt</th><th>Ngày thực hiện</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {selectedHistory.history.map((item) => (
+                    <tr key={item.id}>
+                      <td>{item.oldDueDate}</td>
+                      <td>{item.newDueDate}</td>
+                      <td>{item.extraDays}</td>
+                      <td>{money(item.fine)}</td>
+                      <td>{item.createdAt}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
