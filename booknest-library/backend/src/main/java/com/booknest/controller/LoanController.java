@@ -51,4 +51,19 @@ public class LoanController {
     Integer extraDays = value != null && value.isIntegralNumber() && value.canConvertToInt() ? value.intValue() : null;
     return loanService.renewLoan(id, extraDays);
   }
+
+  @PostMapping("/{id}/return")
+  public Map<String, Loan> returnLoan(
+      @PathVariable Long id,
+      @RequestBody(required = false) JsonNode body) {
+    String condition = "GOOD";
+    if (body != null && body.has("condition") && !body.get("condition").isNull()) {
+      if (!body.get("condition").isTextual()) {
+        condition = "__INVALID__";
+      } else {
+        condition = body.get("condition").asText();
+      }
+    }
+    return Map.of("loan", loanService.returnLoan(id, condition));
+  }
 }

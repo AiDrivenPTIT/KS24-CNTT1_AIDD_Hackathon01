@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createLoan, fetchBooks, fetchHealth, fetchLoanDetail, fetchLoans, fetchMembers, pickUpLoan, renewLoan } from "./api/loansApi";
+import { createLoan, fetchBooks, fetchHealth, fetchLoanDetail, fetchLoans, fetchMemberReport, fetchMembers, pickUpLoan, renewLoan, returnLoan } from "./api/loansApi";
 
 const INITIAL_FORM = {
   memberId: "1",
@@ -25,7 +25,10 @@ export default function App() {
   const [filters, setFilters] = useState({ status: "", keyword: "", memberId: "" });
   const [banner, setBanner] = useState(null);
   const [renewDaysByLoan, setRenewDaysByLoan] = useState({});
+  const [returnConditionByLoan, setReturnConditionByLoan] = useState({});
   const [selectedHistory, setSelectedHistory] = useState(null);
+  const [reportRange, setReportRange] = useState({ from: "2026-12-01", to: "2026-12-21" });
+  const [reportRows, setReportRows] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -96,6 +99,31 @@ export default function App() {
     try {
       const data = await fetchLoanDetail(loanId);
       setSelectedHistory({ loanId, history: data.history });
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleReturn(loanId) {
+    const condition = returnConditionByLoan[loanId] ?? "GOOD";
+    try {
+      const data = await returnLoan(loanId, condition);
+      setBanner({
+        type: "ok",
+        text: `Đã trả phiếu #${loanId} (${condition}): phạt trễ ${money(data.loan.lateFine)}, phí hỏng ${money(data.loan.damageFee)}, điểm ${data.loan.pointsChange >= 0 ? `+${data.loan.pointsChange}` : data.loan.pointsChange}`,
+      });
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleLoadReport(event) {
+    event.preventDefault();
+    try {
+      const data = await fetchMemberReport(reportRange.from, reportRange.to);
+      setReportRows(data.rows);
+      setBanner({ type: "ok", text: `Đã tải báo cáo từ ${data.from} đến ${data.to}` });
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -173,17 +201,29 @@ export default function App() {
                     <button type="button" onClick={() => handlePickUp(loan.id)}>Nhận sách</button>
                   )}
                   {loan.status === "BORROWED" && (
-                    <span style={{ display: "inline-flex", gap: "4px", alignItems: "center", marginRight: "4px" }}>
-                      <input
-                        type="number"
-                        min={1}
-                        max={7}
-                        style={{ width: "48px" }}
-                        value={renewDaysByLoan[loan.id] ?? 3}
-                        onChange={(e) => setRenewDaysByLoan({ ...renewDaysByLoan, [loan.id]: e.target.value })}
-                      />
-                      <button type="button" onClick={() => handleRenew(loan.id)}>Gia hạn</button>
-                    </span>
+                    <>
+                      <span style={{ display: "inline-flex", gap: "4px", alignItems: "center", marginRight: "4px" }}>
+                        <input
+                          type="number"
+                          min={1}
+                          max={7}
+                          style={{ width: "48px" }}
+                          value={renewDaysByLoan[loan.id] ?? 3}
+                          onChange={(e) => setRenewDaysByLoan({ ...renewDaysByLoan, [loan.id]: e.target.value })}
+                        />
+                        <button type="button" onClick={() => handleRenew(loan.id)}>Gia hạn</button>
+                      </span>
+                      <span style={{ display: "inline-flex", gap: "4px", alignItems: "center", marginRight: "4px" }}>
+                        <select
+                          value={returnConditionByLoan[loan.id] ?? "GOOD"}
+                          onChange={(e) => setReturnConditionByLoan({ ...returnConditionByLoan, [loan.id]: e.target.value })}
+                        >
+                          <option value="GOOD">Bình thường</option>
+                          <option value="MINOR_DAMAGE">Hỏng nhẹ</option>
+                        </select>
+                        <button type="button" onClick={() => handleReturn(loan.id)}>Trả sách</button>
+                      </span>
+                    </>
                   )}
                   <button type="button" onClick={() => handleViewHistory(loan.id)}>Lịch sử</button>
                 </td>
@@ -217,6 +257,43 @@ export default function App() {
               </table>
             )}
           </div>
+        )}
+      </div>
+
+      <div className="card">
+        <h3>Báo cáo theo thành viên</h3>
+        <form className="filter-row" onSubmit={handleLoadReport}>
+          <label>
+            Từ ngày <input type="date" value={reportRange.from} onChange={(e) => setReportRange({ ...reportRange, from: e.target.value })} />
+          </label>
+          <label>
+            Đến ngày <input type="date" value={reportRange.to} onChange={(e) => setReportRange({ ...reportRange, to: e.target.value })} />
+          </label>
+          <button type="submit">Xem báo cáo</button>
+        </form>
+        {reportRows && (
+          reportRows.length === 0 ? (
+            <p>Không có phiếu đã trả trong khoảng ngày này.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Mã TV</th><th>Thành viên</th><th>Số phiếu đã trả</th><th>Số phiếu trả trễ</th><th>Tổng phạt</th>
+                </tr>
+              </thead>
+              <tbody>
+                {reportRows.map((row) => (
+                  <tr key={row.memberId}>
+                    <td>{row.memberId}</td>
+                    <td>{row.memberName}</td>
+                    <td>{row.returnedCount}</td>
+                    <td>{row.lateCount}</td>
+                    <td>{money(row.totalFine)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )
         )}
       </div>
     </div>

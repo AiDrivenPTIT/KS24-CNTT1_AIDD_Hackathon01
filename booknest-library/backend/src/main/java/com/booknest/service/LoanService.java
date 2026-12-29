@@ -14,9 +14,12 @@ import com.booknest.repository.RenewalLogRepository;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -192,6 +195,99 @@ public class LoanService {
 
     List<RenewalLog> history = renewalLogRepository.findByLoanIdOrderByIdAsc(loanId);
     return Map.of("loan", saved, "fine", fine, "history", history);
+  }
+
+  @Transactional
+  public Loan returnLoan(Long loanId, String condition) {
+    if (!"GOOD".equals(condition) && !"MINOR_DAMAGE".equals(condition)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "condition must be GOOD or MINOR_DAMAGE");
+    }
+    Loan loan = findLoan(loanId);
+    if (loan.getStatus() != LoanStatus.BORROWED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BORROWED loans can be returned");
+    }
+
+    LocalDate today = getToday();
+    long lateDays = Math.max(ChronoUnit.DAYS.between(loan.getDueDate(), today), 0);
+    int lateFine = calculateLateFine(loan.getBook().getDailyFine(), loan.getBook().getPrice(), lateDays);
+
+    int damageFee = 0;
+    int deltaPoints;
+    if ("GOOD".equals(condition)) {
+      if (lateDays == 0) {
+        deltaPoints = 10;
+      } else if (lateDays <= 3) {
+        deltaPoints = 0;
+      } else {
+        deltaPoints = -10;
+      }
+    } else {
+      damageFee = (int) Math.round(loan.getBook().getPrice() * 0.2);
+      int latePenalty = lateDays >= 4 ? -10 : 0;
+      deltaPoints = latePenalty - 5;
+    }
+
+    Member member = loan.getMember();
+    int oldPoints = member.getPoints();
+    int newPoints = Math.max(0, oldPoints + deltaPoints);
+    int pointsChange = newPoints - oldPoints;
+    member.setPoints(newPoints);
+    memberRepository.save(member);
+
+    loan.setStatus(LoanStatus.RETURNED);
+    loan.setLateFine(lateFine);
+    loan.setDamageFee(damageFee);
+    loan.setPointsChange(pointsChange);
+    loan.setReturnCondition(condition);
+    loan.setReturnedDate(today);
+    return loanRepository.save(loan);
+  }
+
+  public Map<String, Object> getMemberReport(String fromRaw, String toRaw) {
+    LocalDate fromDate = parseStrictDate(fromRaw, "from");
+    LocalDate toDate = parseStrictDate(toRaw, "to");
+    if (fromDate.isAfter(toDate)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "from must not be after to");
+    }
+
+    List<Loan> returnedLoans = loanRepository.findAllByOrderByIdAsc().stream()
+        .filter(l -> l.getStatus() == LoanStatus.RETURNED
+            && l.getReturnedDate() != null
+            && !l.getReturnedDate().isBefore(fromDate)
+            && !l.getReturnedDate().isAfter(toDate))
+        .toList();
+
+    Map<Long, List<Loan>> byMember = new TreeMap<>();
+    for (Loan loan : returnedLoans) {
+      byMember.computeIfAbsent(loan.getMember().getId(), k -> new ArrayList<>()).add(loan);
+    }
+
+    List<Map<String, Object>> rows = new ArrayList<>();
+    for (Map.Entry<Long, List<Loan>> entry : byMember.entrySet()) {
+      List<Loan> memberLoans = entry.getValue();
+      Member member = memberLoans.get(0).getMember();
+      int returnedCount = memberLoans.size();
+      int lateCount = (int) memberLoans.stream()
+          .filter(l -> l.getReturnedDate().isAfter(l.getDueDate()))
+          .count();
+      int totalFine = memberLoans.stream()
+          .mapToInt(l -> l.getRenewalFine() + l.getLateFine())
+          .sum();
+
+      Map<String, Object> row = new LinkedHashMap<>();
+      row.put("memberId", member.getId());
+      row.put("memberName", member.getFullName());
+      row.put("returnedCount", returnedCount);
+      row.put("lateCount", lateCount);
+      row.put("totalFine", totalFine);
+      rows.add(row);
+    }
+
+    Map<String, Object> response = new LinkedHashMap<>();
+    response.put("from", fromRaw);
+    response.put("to", toRaw);
+    response.put("rows", rows);
+    return response;
   }
 
   public Loan createLoan(CreateLoanRequest request) {
