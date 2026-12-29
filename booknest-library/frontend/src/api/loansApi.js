@@ -18,10 +18,11 @@ export async function fetchMembers() {
   return parseResponse(await fetch("/api/members"));
 }
 
-export async function fetchLoans({ status = "", keyword = "" } = {}) {
+export async function fetchLoans({ status = "", keyword = "", memberId = "" } = {}) {
   const params = new URLSearchParams();
   if (status) params.set("status", status);
   if (keyword) params.set("keyword", keyword);
+  if (memberId) params.set("memberId", memberId);
   const query = params.toString();
   return parseResponse(await fetch(`/api/loans${query ? `?${query}` : ""}`));
 }
@@ -34,4 +35,8 @@ export async function createLoan(payload) {
       body: JSON.stringify(payload),
     })
   );
+}
+
+export async function pickUpLoan(loanId) {
+  return parseResponse(await fetch(`/api/loans/${loanId}/pickup`, { method: "POST" }));
 }
